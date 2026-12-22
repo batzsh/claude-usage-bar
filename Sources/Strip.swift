@@ -164,12 +164,17 @@ struct StripPlace: Equatable {
 }
 
 /// The strip's place on the frontmost terminal window, or nil if there is none or something covers it.
-/// `windows` is ordered front to back.
+/// `windows` is ordered front to back. A window inside a larger one of the same app is taken for a dialog
+/// or settings window, so the strip stays on the larger one.
 func stripPlace(windows: [WindowInfo], terminals: Set<pid_t>, own: pid_t) -> StripPlace? {
     var above: [CGRect] = []
-    for window in windows where window.layer == 0 && window.alpha > 0 && window.pid != own {
+    let windows = windows.filter { $0.layer == 0 && $0.alpha > 0 && $0.pid != own }
+    for (index, window) in windows.enumerated() {
         let frame = window.frame
-        if terminals.contains(window.pid) && frame.width >= 300 && frame.height >= 200 {
+        let isDialog = windows[(index + 1)...].contains {
+            $0.pid == window.pid && $0.frame != frame && $0.frame.contains(frame)
+        }
+        if terminals.contains(window.pid) && frame.width >= 300 && frame.height >= 200 && !isDialog {
             let strip = CGRect(x: frame.minX, y: frame.maxY - stripHeight, width: frame.width, height: stripHeight)
             return above.contains { $0.intersects(strip) } ? nil : StripPlace(pid: window.pid, frame: strip)
         }

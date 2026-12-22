@@ -57,6 +57,10 @@ check(place([rex, window(3, 0, 0, 2000, 2000)]) == bottom, "ignores windows behi
 check(place([window(2, 100, 720, 1000, 22), window(3, 0, 0, 2000, 2000, layer: 24), rex]) == bottom,
       "ignores itself and system layers")
 check(place([window(3, 0, 0, 500, 500)]) == nil, "hides without a terminal window")
+check(place([window(1, 400, 200, 400, 300), rex]) == bottom, "stays on the terminal behind its dialog")
+check(place([window(1, 400, 500, 400, 250), rex]) == nil, "hides when a dialog covers it")
+check(place([window(1, 50, 200, 400, 300), rex]) == CGRect(x: 50, y: 500 - stripHeight, width: 400, height: stripHeight),
+      "follows a second terminal window")
 check(stripPlace(windows: [window(4, 0, 0, 900, 600), rex], terminals: [1, 4], own: 2)
       == StripPlace(pid: 4, frame: CGRect(x: 0, y: 600 - stripHeight, width: 900, height: stripHeight)),
       "follows the terminal in front")
