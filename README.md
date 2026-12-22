@@ -63,9 +63,11 @@ Editors such as VS Code have their own status bar there, which this bar would co
 - This is a small separate Mac program that draws over the bottom edge of the
   front terminal window. It needs no special permissions.
 - It hides when no terminal is visible, or when another window covers that edge.
-- It covers the bottom 22 points of the window. If it hides text, raise the
-  terminal's bottom padding, if it has that setting. In Rex it is under
-  Settings > Interface > Panes, and in Ghostty it is `window-padding-y`.
+- It covers the bottom 22 points of the window. If it hides text, set the terminal's
+  vertical padding to 22, if it has that setting. In Rex it is under
+  Settings > Interface > Panes, and in Ghostty it is `window-padding-y`. With less,
+  the text can fit on one screen and be cut off on another, because the space left
+  under the last row depends on the window's height.
 - Numbers come from `claude -p /usage`, which Claude Code answers without a
   model call. If an update fails, the last numbers stay, with a warning, and it
   retries every minute. It doesn't update while hidden, and catches up when shown.
@@ -74,8 +76,10 @@ Editors such as VS Code have their own status bar there, which this bar would co
 ## Limits
 
 - Only the front terminal window has the bar.
-- It can also appear on a terminal app's own Settings window. Telling those apart
-  would need an extra macOS permission.
+- It can also appear on a terminal app's own Settings window, unless that window is
+  inside a larger terminal window. A smaller terminal window inside a larger one of
+  the same app doesn't get the bar either: the larger one keeps it. Telling windows
+  apart properly would need an extra macOS permission.
 - It can trail slightly while you drag the window.
 - The model comes from Claude Code's session files in `~/.claude`, whose format
   isn't documented and can change. They are only read, and nothing is sent anywhere.
