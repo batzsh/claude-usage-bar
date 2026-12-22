@@ -90,7 +90,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
-// `claude-usage-strip --snapshot FILE [WIDTH] [APP]` draws the strip to a PNG, to check its look.
+// `claude-usage-bar --snapshot FILE [WIDTH] [APP]` draws the strip to a PNG, to check its look.
 if CommandLine.arguments.count > 2 && CommandLine.arguments[1] == "--snapshot" {
     let width = CommandLine.arguments.count > 3 ? Double(CommandLine.arguments[3]) ?? 1200 : 1200
     let view = StripView(frame: NSRect(x: 0, y: 0, width: width, height: stripHeight))

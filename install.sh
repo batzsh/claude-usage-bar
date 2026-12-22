@@ -1,16 +1,16 @@
 #!/bin/sh
-# Builds the Claude usage strip and starts it now and at every login.
+# Builds the Claude usage bar and starts it now and at every login.
 #   ./install.sh                         ask for your choices, then install or update
 #   ./install.sh --bar STYLE --model on  install without questions
 #   ./install.sh uninstall               remove it
 # STYLE is dotted, solid, blocks, line or none. --model is on or off.
 set -eu
 cd "$(dirname "$0")"
-label=local.claude-usage-strip
-dir="$HOME/Library/Application Support/claude-usage-strip"
-bin="$dir/claude-usage-strip"
+label=local.claude-usage-bar
+dir="$HOME/Library/Application Support/claude-usage-bar"
+bin="$dir/claude-usage-bar"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-settings="$HOME/.config/claude-usage-strip/settings"
+settings="$HOME/.config/claude-usage-bar/settings"
 domain="gui/$(id -u)"
 
 if [ "${1:-}" = uninstall ]; then

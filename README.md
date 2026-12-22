@@ -1,6 +1,6 @@
-# Claude usage strip
+# Claude usage bar
 
-A thin strip along the bottom of your Mac terminal window showing your Claude
+A thin bar along the bottom of your Mac terminal window showing your Claude
 plan usage: session and weekly limits with progress bars, reset times, and when
 the numbers were last updated. It updates every 5 minutes. Click it to update now.
 
@@ -11,8 +11,8 @@ terminals below.
 
 ## Install
 
-    git clone https://github.com/batzsh/claude-usage-strip.git
-    cd claude-usage-strip
+    git clone https://github.com/batzsh/claude-usage-bar.git
+    cd claude-usage-bar
     ./install.sh             # choose the look, build, start now and at every login
     ./install.sh uninstall   # remove it
     ./test.sh                # run the tests
@@ -36,7 +36,7 @@ with `./install.sh --bar blocks --model on`.
     reply, so after `/model` it changes with the next
     reply.
 
-Your choices are saved in `~/.config/claude-usage-strip/settings`.
+Your choices are saved in `~/.config/claude-usage-bar/settings`.
 
 ## Terminals
 
@@ -56,7 +56,7 @@ To find an app's bundle ID:
 
     osascript -e 'id of app "Ghostty"'
 
-Editors such as VS Code have their own status bar there, which the strip would cover.
+Editors such as VS Code have their own status bar there, which this bar would cover.
 
 ## How it works
 
@@ -73,7 +73,7 @@ Editors such as VS Code have their own status bar there, which the strip would c
 
 ## Limits
 
-- Only the front terminal window has the strip.
+- Only the front terminal window has the bar.
 - It can trail slightly while you drag the window.
 - The model comes from Claude Code's session files in `~/.claude`, whose format
   isn't documented and can change. They are only read, and nothing is sent anywhere.

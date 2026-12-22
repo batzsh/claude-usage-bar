@@ -6,10 +6,10 @@ enum BarStyle: String, CaseIterable {
     case dotted, solid, blocks, line, none
 }
 
-/// The user's choices, from ~/.config/claude-usage-strip/settings, which install.sh writes.
+/// The user's choices, from ~/.config/claude-usage-bar/settings, which install.sh writes.
 struct Settings: Equatable {
     static let file = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/claude-usage-strip/settings")
+        .appendingPathComponent(".config/claude-usage-bar/settings")
 
     var bar = BarStyle.dotted
     var showsModel = false
