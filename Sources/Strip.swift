@@ -2,13 +2,44 @@ import AppKit
 
 let stripHeight: CGFloat = 22
 
+/// How much the strip shows. Each step down gives up one thing, so the limits and reset times stay longest.
+struct Detail: Equatable {
+    var extras = true  // pace marker, countdown and the breakdown on hover
+    var sessions = true
+    var replyDetail = true  // context size and effort
+    var model = true
+    var updated = true
+    var resetsWord = true
+    var barWidth: CGFloat = 80
+    var unused = true  // limits for one model, at 0%
+    var resets = true
+    var bars = true
+
+    static let steps: [Detail] = {
+        var detail = Detail()
+        var steps = [detail]
+        let cuts: [(inout Detail) -> Void] = [
+            { $0.extras = false }, { $0.sessions = false }, { $0.replyDetail = false }, { $0.model = false },
+            { $0.updated = false }, { $0.resetsWord = false }, { $0.barWidth = 40 }, { $0.unused = false },
+            { $0.resets = false }, { $0.bars = false },
+        ]
+        for cut in cuts {
+            cut(&detail)
+            steps.append(detail)
+        }
+        return steps
+    }()
+}
+
 /// Draws the usage line, dropping detail until it fits the width.
 final class StripView: NSView {
-    var state = UsageState() { didSet { needsDisplay = true } }
-    var model: String? { didSet { if model != oldValue { needsDisplay = true } } }
-    var style = BarStyle.dotted
+    var state = UsageState() { didSet { changed() } }
+    var reply: Reply? { didSet { if reply != oldValue { changed() } } }
+    var sessions: SessionCount? { didSet { if sessions != oldValue { changed() } } }
+    var settings = Settings() { didSet { changed() } }
     var theme = Theme() { didSet { needsDisplay = true } }
     var onClick: () -> Void = {}
+    var makeMenu: () -> NSMenu? = { nil }
 
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private static let icon: NSImage? = {
@@ -28,7 +59,28 @@ final class StripView: NSView {
     }()
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick() }
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { onClick() }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu() }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        changed()
+    }
+
+    /// Call when anything shown changes, including the time.
+    func changed() {
+        needsDisplay = true
+        let tip = tip(Date())
+        if toolTip != tip { toolTip = tip }
+    }
+
+    func tip(_ now: Date) -> String {
+        let hint = "Click to refresh. Right-click for options."
+        let showsMore = detail(for: bounds.width, now).extras && !state.breakdown.isEmpty
+        return showsMore ? "\(state.breakdown)\n\n\(hint)" : "Claude plan usage. \(hint)"
+    }
 
     private var dim: NSColor { theme.foreground.withAlphaComponent(0.6) }
 
@@ -40,71 +92,99 @@ final class StripView: NSView {
         percent >= 90 ? theme.red : percent >= 70 ? theme.yellow : theme.green
     }
 
-    private func bar(_ percent: Double) -> NSAttributedString {
-        let (style, color) = (style, color(percent))
-        let size = NSSize(width: 80, height: 9)
+    private func bar(_ limit: Limit, _ detail: Detail, _ now: Date) -> NSAttributedString {
+        let (style, color, marker) = (settings.bar, color(limit.percent), theme.foreground)
+        let pace = detail.extras && settings.showsPace ? limit.elapsed(now) : nil
+        let size = NSSize(width: detail.barWidth, height: 9)
         let attachment = NSTextAttachment()
         attachment.image = NSImage(size: size, flipped: false) { box in
-            drawBar(style, percent, color, in: box)
+            NSGraphicsContext.saveGraphicsState()
+            drawBar(style, limit.percent, color, in: box)
+            NSGraphicsContext.restoreGraphicsState()
+            if let pace {
+                marker.setFill()
+                NSRect(x: paceX(pace, of: box.width), y: 0, width: 1.5, height: box.height).fill()
+            }
             return true
         }
         attachment.bounds = NSRect(origin: NSPoint(x: 0, y: -0.5), size: size)
         return NSAttributedString(attachment: attachment)
     }
 
-    private func limitsText(bars: Bool, resets: Bool) -> NSAttributedString {
+    private func limitsText(_ detail: Detail, _ now: Date) -> NSAttributedString {
         let line = NSMutableAttributedString()
-        for limit in state.limits {
+        for limit in state.limits where detail.unused || !limit.isUnusedExtra {
             if line.length > 0 { line.append(text("   ·   ", dim)) }
             line.append(text("\(limit.name) ", theme.foreground))
-            if bars && style != .none {
-                line.append(bar(limit.percent))
+            if detail.bars && settings.bar != .none {
+                line.append(bar(limit, detail, now))
                 line.append(text(" ", dim))
             }
             line.append(text("\(Int(limit.percent.rounded()))%", color(limit.percent)))
-            if resets && !limit.resets.isEmpty {
-                line.append(text("  resets \(limit.resets)", dim))
+            if detail.resets && !limit.resets.isEmpty {
+                line.append(text(detail.resetsWord ? "  resets \(limit.resets)" : "  \(limit.resets)", dim))
+                if detail.extras, settings.showsCountdown, let left = limit.countdown(now) {
+                    line.append(text(" (\(left))", dim))
+                }
             }
         }
         return line
     }
 
+    /// The right side: sessions, the last reply, and the update time or what went wrong.
+    private func statusText(_ detail: Detail, _ now: Date, busy: Bool) -> NSAttributedString {
+        let updated = state.updatedText(now)
+        var parts: [NSAttributedString] = []
+        if detail.sessions, settings.showsSessions, let sessions = sessions?.text {
+            parts.append(text(sessions, dim))
+        }
+        if let reply {
+            let words = reply.text(model: detail.model && settings.showsModel,
+                                   effort: detail.replyDetail && settings.showsEffort,
+                                   context: detail.replyDetail && settings.showsContext)
+            if !words.isEmpty { parts.append(text(words, theme.foreground)) }
+        }
+        if busy {
+            if detail.updated { parts.append(text("refreshing…", dim)) }
+        } else if let error = state.error {
+            parts.append(text(detail.updated ? "⚠ \(error)  \(updated)" : "⚠", theme.yellow))
+        } else if detail.updated {
+            parts.append(text(updated, dim))
+        }
+        let line = NSMutableAttributedString()
+        for part in parts {
+            if line.length > 0 { line.append(text("   ·   ", dim)) }
+            line.append(part)
+        }
+        return line
+    }
+
+    private static let margin: CGFloat = 14
+    private var left: CGFloat { Self.margin + (Self.icon == nil ? 0 : 20) }
+
+    /// The most detail that fits in `width`. Ignores a running update, so the strip doesn't jump during one.
+    func detail(for width: CGFloat, _ now: Date) -> Detail {
+        Detail.steps.first { step in
+            let status = statusText(step, now, busy: false).size().width
+            let gap: CGFloat = status > 0 ? 16 : 0
+            return left + limitsText(step, now).size().width + gap + status + Self.margin <= width
+        } ?? Detail.steps.last!
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         theme.background.setFill()
         bounds.fill()
-
-        let margin: CGFloat = 14
-        var left = margin
         if let icon = Self.icon {
-            let box = NSRect(x: left, y: (bounds.height - 13) / 2, width: 13, height: 13)
-            icon.draw(in: box)
-            left = box.maxX + 7
-        }
-
-        let updated = state.updatedText(Date())
-        var right = text(updated, dim)
-        if state.busy {
-            right = text("refreshing…  \(updated)", dim)
-        } else if let error = state.error {
-            right = text("⚠ \(error)  \(updated)", theme.yellow)
+            icon.draw(in: NSRect(x: Self.margin, y: (bounds.height - 13) / 2, width: 13, height: 13))
         }
         func draw(_ string: NSAttributedString, x: CGFloat) {
             string.draw(at: NSPoint(x: x, y: (bounds.height - string.size().height) / 2))
         }
-        if let model {
-            let both = NSMutableAttributedString(attributedString: text(model, theme.foreground))
-            both.append(text("   ·   ", dim))
-            both.append(right)
-            let plain = limitsText(bars: false, resets: false).size().width
-            if left + plain + 16 + both.size().width + margin <= bounds.width { right = both }
-        }
-        let room = bounds.width - left - margin - right.size().width - 16
-        let forms = [limitsText(bars: true, resets: true), limitsText(bars: true, resets: false),
-                     limitsText(bars: false, resets: false)]
-        if let line = forms.first(where: { $0.size().width <= room }) {
-            draw(line, x: left)
-        }
-        draw(right, x: max(left, bounds.width - margin - right.size().width))
+        let now = Date()
+        let detail = detail(for: bounds.width, now)
+        let status = statusText(detail, now, busy: state.busy)
+        draw(limitsText(detail, now), x: left)
+        draw(status, x: max(left, bounds.width - Self.margin - status.size().width))
     }
 }
 
@@ -142,6 +222,11 @@ func drawBar(_ style: BarStyle, _ percent: Double, _ color: NSColor, in box: NSR
     case .none:
         break
     }
+}
+
+/// Where the pace marker goes: `elapsed` of the way along, and always inside the bar.
+func paceX(_ elapsed: Double, of width: CGFloat) -> CGFloat {
+    min(max((width * elapsed * 2).rounded() / 2, 0), width - 1.5)
 }
 
 /// The spent part of a bar, in whole dot columns. Any use shows, and only 100% looks full.

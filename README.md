@@ -2,7 +2,8 @@
 
 A thin bar along the bottom of your Mac terminal window showing your Claude
 plan usage: session and weekly limits with progress bars, reset times, and when
-the numbers were last updated. It updates every 5 minutes. Click it to update now.
+the numbers were last updated. It updates every 5 minutes. Click it to update now,
+or right-click it for options.
 
 ![The five bar styles, with sample numbers](docs/styles.png)
 
@@ -35,6 +36,26 @@ with `./install.sh --bar blocks --model on`.
   - It appears after the first reply in a session. It is the model of the last
     reply, so after `/model` it changes with the next
     reply.
+
+Right-click the bar to change its style, copy the numbers, open your usage page, or
+choose what it shows. These work without running `./install.sh` again:
+
+| Show | Setting | Default | |
+| --- | --- | --- | --- |
+| Model | `model` | off | As above |
+| Effort | `effort` | off | Effort level of the last reply, such as "medium" |
+| Context Size | `context` | off | Tokens in the context at the last reply, such as "41k context" |
+| Open Sessions | `sessions` | off | Claude Code sessions open in any terminal, and how many are busy or waiting for you |
+| Pace Marker | `pace` | on | A mark on each bar for how much of its 5 hours or 7 days has passed |
+| Time Until Reset | `countdown` | on | Such as "(2h 10m)" after the reset time |
+
+Effort and context size follow the focused pane, with the same limits as the model.
+Point at the bar to see what is contributing to your usage, as `/usage` reports it.
+
+When the window is narrow, the bars and reset times stay and the rest goes first:
+the pace marker, countdown and hover details, then sessions, context and effort, the
+model, and the update time. Next the bars get shorter, and a limit for one model is
+hidden while it is at 0%.
 
 Your choices are saved in `~/.config/claude-usage-bar/settings`.
 
@@ -77,7 +98,7 @@ Editors such as VS Code have their own status bar there, which this bar would co
 - It can also appear on a terminal app's own Settings window. Telling those apart
   would need an extra macOS permission.
 - It can trail slightly while you drag the window.
-- The model comes from Claude Code's session files in `~/.claude`, whose format
+- The model, effort, context size and sessions come from Claude Code's session files in `~/.claude`, whose format
   isn't documented and can change. They are only read, and nothing is sent anywhere.
 - It reads the text of `/usage`, Rex's preferences and Rex's bundled themes. An
   update to either app could need a fix here.

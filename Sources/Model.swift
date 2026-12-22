@@ -14,28 +14,55 @@ func modelName(_ id: String) -> String {
     return words.joined(separator: " ")
 }
 
-/// The model of the last reply in part of a transcript, leaving out subagents.
-func lastModel(_ transcript: Data) -> String? {
+/// What a transcript says about Claude's last reply.
+struct Reply: Equatable {
+    var model: String
+    var effort: String?
+    var context: Int?  // tokens sent to the model for that reply
+
+    /// "Opus 5.6 · medium · 41k context", with only the parts that were asked for.
+    func text(model showsModel: Bool, effort showsEffort: Bool, context showsContext: Bool) -> String {
+        var parts: [String] = []
+        if showsModel { parts.append(modelName(model)) }
+        if showsEffort, let effort { parts.append(effort) }
+        if showsContext, let context { parts.append("\(shortCount(context)) context") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// 950 → "950", 41_300 → "41k", 1_250_000 → "1.2M".
+func shortCount(_ count: Int) -> String {
+    count < 1000 ? "\(count)" : count < 1_000_000 ? "\(count / 1000)k"
+        : "\(count / 1_000_000).\(count / 100_000 % 10)M"
+}
+
+/// The last reply in part of a transcript, leaving out subagents.
+func lastReply(_ transcript: Data) -> Reply? {
     for line in transcript.split(separator: UInt8(ascii: "\n")).reversed() {
         guard line.range(of: Data(#""model""#.utf8)) != nil,
               let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               entry["type"] as? String == "assistant", entry["isSidechain"] as? Bool != true,
-              let model = (entry["message"] as? [String: Any])?["model"] as? String,
+              let message = entry["message"] as? [String: Any], let model = message["model"] as? String,
               model.hasPrefix("claude-") else { continue }
-        return model
+        // Cached tokens are part of the context too.
+        let usage = message["usage"] as? [String: Any]
+        let counts = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+            .compactMap { usage?[$0] as? Int }
+        return Reply(model: model, effort: entry["effort"] as? String,
+                     context: counts.isEmpty ? nil : counts.reduce(0, +))
     }
     return nil
 }
 
-/// Reads back from the end of a transcript, which can be large, until it finds a model.
-func transcriptModel(_ url: URL) -> String? {
+/// Reads back from the end of a transcript, which can be large, until it finds a reply.
+func transcriptReply(_ url: URL) -> Reply? {
     guard let file = try? FileHandle(forReadingFrom: url), let end = try? file.seekToEnd() else { return nil }
     defer { try? file.close() }
     var size: UInt64 = 256 << 10
     while true {
         let start = end > size ? end - size : 0
         guard (try? file.seek(toOffset: start)) != nil, let data = try? file.readToEnd() else { return nil }
-        if let model = lastModel(data) { return model }
+        if let reply = lastReply(data) { return reply }
         if start == 0 || size >= 16 << 20 { return nil }
         size *= 4
     }
@@ -49,6 +76,46 @@ private func sessionID(_ pid: pid_t) -> String? {
     guard let data = try? Data(contentsOf: file),
           let session = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
     return session["sessionId"] as? String
+}
+
+/// How many Claude Code sessions are open on this Mac, in any terminal.
+struct SessionCount: Equatable {
+    var total = 0
+    var busy = 0
+    var waiting = 0  // for an answer from the user
+
+    init(statuses: [String]) {
+        total = statuses.count
+        busy = statuses.filter { $0 == "busy" }.count
+        waiting = statuses.filter { $0 == "waiting" }.count
+    }
+
+    /// "3 sessions · 1 busy · 1 waiting", or nil when there is no other session to know about.
+    var text: String? {
+        guard total > 1 else { return nil }
+        return "\(total) sessions" + (busy > 0 ? " · \(busy) busy" : "") + (waiting > 0 ? " · \(waiting) waiting" : "")
+    }
+}
+
+/// The statuses of the interactive sessions in `folder`. A crash can leave a file behind, so skip ended processes.
+func sessionStatuses(in folder: URL, isRunning: (pid_t) -> Bool = { kill($0, 0) == 0 }) -> [String] {
+    let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.pathExtension == "json" }.compactMap { file in
+        guard let pid = pid_t(file.deletingPathExtension().lastPathComponent), isRunning(pid),
+              let data = try? Data(contentsOf: file),
+              let session = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              session["kind"] as? String ?? "interactive" == "interactive" else { return nil }
+        return session["status"] as? String ?? ""
+    }
+}
+
+func countSessions() -> SessionCount {
+    SessionCount(statuses: sessionStatuses(in: claudeFolder.appendingPathComponent("sessions")))
+}
+
+/// The last reply in the session this program was started from, for snapshots.
+func ownReply() -> Reply? {
+    ancestry(getpid()).lazy.compactMap(sessionID).first.flatMap(findTranscript).flatMap(transcriptReply)
 }
 
 private func findTranscript(_ session: String) -> URL? {
@@ -133,9 +200,9 @@ private func onlyClaude(in terminal: pid_t) -> pid_t? {
     return running.count == 1 ? running[0] : nil
 }
 
-/// Keeps track of the model in the focused pane. Calls `onChange` on the main thread.
+/// Keeps track of the last reply in the focused pane. Calls `onChange` on the main thread.
 final class ModelTracker {
-    var onChange: (String?) -> Void = { _ in }
+    var onChange: (Reply?) -> Void = { _ in }
 
     private let queue = DispatchQueue(label: "model")
     private var pending = false  // main thread only
@@ -144,7 +211,7 @@ final class ModelTracker {
     private var target: (pid: pid_t, isRex: Bool)?  // main thread only
     private var events: Process?  // main thread only
     private var transcripts: [String: URL] = [:]  // queue only
-    private var cache: (url: URL, changed: Date, model: String?)?  // queue only
+    private var cache: (url: URL, changed: Date, reply: Reply?)?  // queue only
 
     /// Call often with the terminal in front. Looks again every few seconds, or at once when it changes.
     func follow(_ pid: pid_t, isRex: Bool) {
@@ -160,23 +227,23 @@ final class ModelTracker {
         (pending, again, checked) = (true, false, Date())
         queue.async {
             let claude = target.isRex ? focusedClaudeInRex(target.pid) : onlyClaude(in: target.pid)
-            let model = claude.flatMap(sessionID).flatMap(self.model)
+            let reply = claude.flatMap(sessionID).flatMap(self.reply)
             DispatchQueue.main.async {
                 self.pending = false
                 // The terminal or its focused pane may have changed while this ran.
-                if self.again || self.target?.pid != target.pid { self.check() } else { self.onChange(model) }
+                if self.again || self.target?.pid != target.pid { self.check() } else { self.onChange(reply) }
             }
         }
     }
 
-    private func model(_ session: String) -> String? {
+    private func reply(_ session: String) -> Reply? {
         guard let url = transcripts[session] ?? findTranscript(session) else { return nil }
         transcripts[session] = url
         let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        if let cache, cache.url == url, cache.changed == changed { return cache.model }
-        let model = transcriptModel(url).map(modelName)
-        cache = changed.map { (url, $0, model) }
-        return model
+        if let cache, cache.url == url, cache.changed == changed { return cache.reply }
+        let reply = transcriptReply(url)
+        cache = changed.map { (url, $0, reply) }
+        return reply
     }
 
     /// Rex reports layout and focus changes as they happen, so the model switches with the pane.
@@ -199,5 +266,8 @@ final class ModelTracker {
         if (try? process.run()) != nil { events = process }
     }
 
-    func stop() { events?.terminate() }
+    func stop() {
+        events?.terminate()
+        (events, target) = (nil, nil)
+    }
 }
