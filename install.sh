@@ -21,6 +21,49 @@ if [ "${1:-}" = uninstall ]; then
   exit 0
 fi
 
+# step MESSAGE COMMAND... runs the command behind a spinner with the elapsed time,
+# then shows whatever it printed. Without a terminal it prints only the message.
+job=
+log=
+cleanup() {
+  [ -z "$job" ] || kill "$job" 2>/dev/null || true
+  [ -z "$log" ] || rm -f "$log"
+}
+trap cleanup EXIT
+trap 'echo; exit 130' INT
+trap 'exit 143' TERM
+step() {
+  message=$1
+  shift
+  log=$(mktemp)
+  start=$(date +%s)
+  "$@" >"$log" 2>&1 &
+  job=$!
+  if [ -t 1 ]; then
+    while kill -0 "$job" 2>/dev/null; do
+      for frame in ⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏; do
+        kill -0 "$job" 2>/dev/null || break
+        printf '\r\033[K%s %s %ss' "$frame" "$message" "$(($(date +%s) - start))"
+        sleep 0.1
+      done
+    done
+  else
+    echo "$message"
+  fi
+  status=0
+  wait "$job" || status=$?
+  job=
+  if [ -t 1 ]; then
+    mark=✓
+    [ "$status" -eq 0 ] || mark=✗
+    printf '\r\033[K%s %s %ss\n' "$mark" "$message" "$(($(date +%s) - start))"
+  fi
+  cat "$log" >&2
+  rm -f "$log"
+  log=
+  return "$status"
+}
+
 # Reads and drops lines by the same rules as Settings.swift: spaces and tabs around a name don't matter.
 s='[[:space:]]*'
 saved() { sed -nE "s/^$s$1$s=$s([a-z]*).*/\1/p" "$settings" 2>/dev/null | tail -1; }
@@ -76,7 +119,7 @@ case "$bar" in dotted|solid|blocks|line|none) ;; *) echo "Unknown bar style: $ba
 case "$model" in on|off) ;; *) echo "--model must be on or off" >&2; exit 2 ;; esac
 
 mkdir -p "$dir" "$(dirname "$plist")" "$(dirname "$settings")"
-swiftc -O -o "$bin.new" Sources/*.swift
+step "Building the app (this can take a minute)..." swiftc -O -o "$bin.new" Sources/*.swift
 
 # Keep anything else the user wrote in the file, such as apps.
 {
@@ -103,12 +146,13 @@ cat > "$plist" <<PLIST
 PLIST
 plutil -lint "$plist" >/dev/null
 # bootout finishes in the background, so the first try can be too early.
-for try in 1 2 3 4 5; do
-  if launchctl bootstrap "$domain" "$plist" 2>/dev/null; then
-    echo "Installed with bar = $bar, model = $model. Run ./install.sh again to change them."
-    exit 0
-  fi
-  sleep 1
-done
-echo "Could not start the login item $label" >&2
-exit 1
+start_app() {
+  for try in 1 2 3 4 5; do
+    launchctl bootstrap "$domain" "$plist" 2>/dev/null && return 0
+    sleep 1
+  done
+  echo "Could not start the login item $label"
+  return 1
+}
+step "Starting the usage bar..." start_app
+echo "Installed with bar = $bar, model = $model. Run ./install.sh again to change them."
