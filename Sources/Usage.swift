@@ -44,32 +44,28 @@ func parseReply(_ data: Data, exitCode: Int32) throws -> [Limit] {
     return limits
 }
 
+private var shellPath: [String] = []  // used by one update at a time
+
 /// Runs Claude Code, which answers /usage itself without calling a model. Blocks; call off the main thread.
 func fetchUsage() throws -> [Limit] {
-    guard let claude = findProgram("claude") else {
-        throw UsageError(message: "claude not found")
+    var claude = findProgram("claude", in: programFolders + shellPath)
+    if claude == nil {
+        shellPath = shellFolders()
+        claude = findProgram("claude", in: shellPath)
     }
-    let process = Process()
-    process.executableURL = claude
-    process.arguments = ["-p", "/usage", "--output-format", "json", "--no-session-persistence"]
-    process.currentDirectoryURL = FileManager.default.temporaryDirectory
+    guard let claude else { throw UsageError(message: "claude not found") }
     // Without REX_*, Claude Code's Rex hooks can't mistake this for an agent in a pane.
     var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("REX_") }
-    environment["PATH"] = (programFolders + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")
-    process.environment = environment
-    let output = Pipe()
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { throw UsageError(message: "claude could not start") }
-
-    let timeout = DispatchWorkItem { process.terminate() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: timeout)
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    timeout.cancel()
-    if process.terminationReason == .uncaughtSignal { throw UsageError(message: "claude timed out") }
-    return try parseReply(data, exitCode: process.terminationStatus)
+    // An npm install needs node, which is usually next to claude.
+    let folders = [claude.deletingLastPathComponent().path] + shellPath + programFolders
+    environment["PATH"] = (folders + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).joined(separator: ":")
+    do {
+        let result = try run(claude, ["-p", "/usage", "--output-format", "json", "--no-session-persistence"],
+                             environment: environment, folder: FileManager.default.temporaryDirectory, timeout: 60)
+        return try parseReply(result.output, exitCode: result.exitCode)
+    } catch let error as RunError {
+        throw UsageError(message: "claude \(error.message)")
+    }
 }
 
 struct UsageState {

@@ -7,6 +7,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let settings = Settings.load()
     private let tracker = ModelTracker()
     private var lastPlace: StripPlace?
+    private var lastTerminal: pid_t?  // stays set while the strip is hidden
     private var movedAt = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -46,8 +47,11 @@ final class Controller: NSObject, NSApplicationDelegate {
     private func tick() {
         let place = findPlace()
         if place != lastPlace {
-            NSLog("strip %@", place.map { "\(app(of: $0) ?? "?") \(NSStringFromRect($0.frame))" } ?? "hidden")
-            if place?.pid != lastPlace?.pid, let place {
+            if place?.pid != lastPlace?.pid {
+                NSLog("strip %@", place.map { app(of: $0) ?? "?" } ?? "hidden")
+            }
+            if let place, place.pid != lastTerminal {
+                lastTerminal = place.pid
                 view.theme = .current(for: app(of: place))
                 view.model = nil
             }

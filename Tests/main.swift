@@ -88,6 +88,37 @@ check(rexSession(["clients": [client(9, ["a", "b"])]], app: 9) == nil, "doesn't 
 check(focusedBlock(["active_window_id": "w2", "windows": [["window_id": "w1", "focused_block_id": "x"],
                                                            ["window_id": "w2", "focused_block_id": "y"]]]) == "y",
       "finds the focused pane")
+check(runs([9, 5, 1], in: 5, isITerm: false) && !runs([9, 5, 1], in: 7, isITerm: true, path: { _ in "/bin/zsh" })
+      && !runs([5], in: 5, isITerm: false), "matches sessions to their terminal")
+check(runs([9, 5], in: 7, isITerm: true, path: { $0 == 5 ? "/x/iTerm2/iTermServer-3.7" : "" }),
+      "finds iTerm2 sessions after iTerm2 restarts")
+check(processPath(getpid()).hasSuffix("/tests"), "finds program paths")
+
+let sh = URL(fileURLWithPath: "/bin/sh")
+func timed(_ script: String) -> (error: RunError?, seconds: Double) {
+    let begin = Date()
+    do { _ = try run(sh, ["-c", script], timeout: 1) } catch { return (error as? RunError, -begin.timeIntervalSinceNow) }
+    return (nil, -begin.timeIntervalSinceNow)
+}
+let good = try run(sh, ["-c", "echo hi; exit 3"], timeout: 5)
+check(String(decoding: good.output, as: UTF8.self) == "hi\n" && good.exitCode == 3, "runs programs")
+setenv("STRIP_TEST", "kept", 1)
+check(String(decoding: try run(sh, ["-c", "echo $STRIP_TEST"], timeout: 5).output, as: UTF8.self) == "kept\n",
+      "passes on the environment")
+let stubborn = timed("trap '' TERM; while :; do sleep 0.2; done")
+check(stubborn.error?.message == "timed out" && stubborn.seconds < 5, "stops a program that ignores being asked to")
+let detached = timed("(trap '' TERM HUP; sleep 6) & exit 0")
+check(detached.error?.message == "timed out" && detached.seconds < 5, "doesn't wait for a leftover child")
+
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("strip-shell-\(getpid())")
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let shell = folder.appendingPathComponent("shell")
+try Data("#!/bin/sh\necho Welcome\nPATH=/a/b:relative:/c /bin/sh -c \"$4\"\n".utf8).write(to: shell)
+try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+check(shellFolders(shell.path) == ["/a/b", "/c"], "reads the shell's PATH")
+check(findProgram("shell", in: ["/nope", folder.path]) == shell && findProgram("shell", in: []) == nil, "finds programs")
+try FileManager.default.removeItem(at: folder)
+
 check(ancestry(getpid()).dropFirst().first == getppid(), "finds parent processes")
 
 check([0, 1, 50, 99.9, 100, 120].map { filledWidth($0, of: 80) } == [0, 2, 40, 78, 80, 80], "fills bars")

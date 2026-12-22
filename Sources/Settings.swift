@@ -25,7 +25,7 @@ struct Settings: Equatable {
             guard parts.count == 2 else { continue }
             switch parts[0] {
             case "bar": bar = BarStyle(rawValue: parts[1]) ?? bar
-            case "model": showsModel = parts[1] == "on"
+            case "model": showsModel = ["on", "yes", "true"].contains(parts[1])
             case "apps":
                 let ids = parts[1].split { $0 == "," || $0 == " " }.map(String.init)
                 if !ids.isEmpty { apps = Set(ids) }
@@ -41,14 +41,4 @@ struct Settings: Equatable {
 
 func appURL(_ bundleID: String) -> URL? {
     NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-}
-
-private let home = FileManager.default.homeDirectoryForCurrentUser.path
-let programFolders = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                      "\(home)/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS"]
-
-/// Login items get a bare PATH, so look where these programs are usually installed.
-func findProgram(_ name: String) -> URL? {
-    programFolders.map { "\($0)/\(name)" }.first(where: FileManager.default.isExecutableFile(atPath:))
-        .map(URL.init(fileURLWithPath:))
 }

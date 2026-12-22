@@ -21,9 +21,13 @@ if [ "${1:-}" = uninstall ]; then
   exit 0
 fi
 
-saved() { sed -n "s/^$1 *= *\([a-z]*\).*/\1/p" "$settings" 2>/dev/null | tail -1; }
+# Reads and drops lines by the same rules as Settings.swift: spaces and tabs around a name don't matter.
+s='[[:space:]]*'
+saved() { sed -nE "s/^$s$1$s=$s([a-z]*).*/\1/p" "$settings" 2>/dev/null | tail -1; }
 bar=$(saved bar)
 model=$(saved model)
+case "$bar" in dotted|solid|blocks|line|none) ;; *) bar= ;; esac
+case "$model" in on|yes|true) model=on ;; *) model=off ;; esac
 ask=yes
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,7 +40,6 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 bar=${bar:-dotted}
-model=${model:-off}
 
 if [ "$ask" = yes ] && [ -t 0 ]; then
   cat <<'MENU'
@@ -79,7 +82,7 @@ swiftc -O -o "$bin.new" Sources/*.swift
 {
   echo "bar = $bar"
   echo "model = $model"
-  grep -vE '^(bar|model) *=' "$settings" 2>/dev/null || true
+  grep -vE "^$s(bar|model)$s=" "$settings" 2>/dev/null || true
 } > "$settings.new"
 mv "$settings.new" "$settings"
 

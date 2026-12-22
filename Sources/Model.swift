@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// "claude-opus-5-6" → "Opus 5.6", "claude-haiku-4-5-20251001" → "Haiku 4.5".
 func modelName(_ id: String) -> String {
@@ -78,17 +78,11 @@ func ancestry(_ pid: pid_t) -> [pid_t] {
 }
 
 private func rex(_ arguments: [String]) -> [String: Any]? {
-    guard let program = findProgram("rex") else { return nil }
-    let process = Process()
-    process.executableURL = program
-    process.arguments = ["--autostart=false", "--timeout", "3s"] + arguments
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return nil }
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    guard let program = findProgram("rex"),
+          let result = try? run(program, ["--autostart=false", "--timeout", "3s"] + arguments, timeout: 5) else {
+        return nil
+    }
+    return try? JSONSerialization.jsonObject(with: result.output) as? [String: Any]
 }
 
 /// The session the Rex app with this process ID shows, or nil if it shows several.
@@ -117,12 +111,25 @@ private func focusedClaudeInRex(_ app: pid_t) -> pid_t? {
     return ancestry(pid_t(pid)).first { sessionID($0) != nil }
 }
 
+func processPath(_ pid: pid_t) -> String {
+    var buffer = [CChar](repeating: 0, count: 4096)
+    return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
+}
+
+/// Whether a process with this ancestry runs in the terminal. iTerm2 starts shells through a helper,
+/// iTermServer, which outlives the app and is then no longer its child.
+func runs(_ ancestry: [pid_t], in terminal: pid_t, isITerm: Bool, path: (pid_t) -> String = processPath) -> Bool {
+    let parents = ancestry.dropFirst()
+    return parents.contains(terminal) || isITerm && parents.contains { path($0).contains("/iTermServer") }
+}
+
 /// Other terminals don't say which pane has focus, so answer only when there is a single Claude session.
 private func onlyClaude(in terminal: pid_t) -> pid_t? {
+    let isITerm = NSRunningApplication(processIdentifier: terminal)?.bundleIdentifier == "com.googlecode.iterm2"
     let files = (try? FileManager.default.contentsOfDirectory(
         atPath: claudeFolder.appendingPathComponent("sessions").path)) ?? []
     let running = files.filter { $0.hasSuffix(".json") }.compactMap { pid_t($0.dropLast(5)) }
-        .filter { ancestry($0).dropFirst().contains(terminal) }
+        .filter { runs(ancestry($0), in: terminal, isITerm: isITerm) }
     return running.count == 1 ? running[0] : nil
 }
 
@@ -132,6 +139,7 @@ final class ModelTracker {
 
     private let queue = DispatchQueue(label: "model")
     private var pending = false  // main thread only
+    private var again = false  // main thread only: something changed during a check
     private var checked = Date.distantPast  // main thread only
     private var target: (pid: pid_t, isRex: Bool)?  // main thread only
     private var events: Process?  // main thread only
@@ -147,15 +155,16 @@ final class ModelTracker {
     }
 
     private func check() {
-        guard !pending, let target else { return }
-        (pending, checked) = (true, Date())
+        guard let target else { return }
+        if pending { again = true; return }
+        (pending, again, checked) = (true, false, Date())
         queue.async {
             let claude = target.isRex ? focusedClaudeInRex(target.pid) : onlyClaude(in: target.pid)
             let model = claude.flatMap(sessionID).flatMap(self.model)
             DispatchQueue.main.async {
                 self.pending = false
-                // The front terminal may have changed while this ran.
-                if self.target?.pid == target.pid { self.onChange(model) } else { self.check() }
+                // The terminal or its focused pane may have changed while this ran.
+                if self.again || self.target?.pid != target.pid { self.check() } else { self.onChange(model) }
             }
         }
     }

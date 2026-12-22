@@ -74,6 +74,8 @@ Editors such as VS Code have their own status bar there, which this bar would co
 ## Limits
 
 - Only the front terminal window has the bar.
+- It can also appear on a terminal app's own Settings window. Telling those apart
+  would need an extra macOS permission.
 - It can trail slightly while you drag the window.
 - The model comes from Claude Code's session files in `~/.claude`, whose format
   isn't documented and can change. They are only read, and nothing is sent anywhere.
